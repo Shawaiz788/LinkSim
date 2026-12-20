@@ -21,6 +21,10 @@ import { useKeepAwake } from "expo-keep-awake";
 import QRCode from "react-native-qrcode-svg";
 import { Feather } from "@expo/vector-icons";
 import { bridge, host, client } from "./session";
+import * as Store from "expo-secure-store";
+import { permissions, registerGlobals } from "react-native-webrtc";
+import AudioRoute from "react-native-incall-manager";
+import { openLine, profile } from "./voice";
 
 const ink = "#102B2A",
   mint = "#BCF978",
@@ -209,6 +213,7 @@ function Home() {
     }
   }
   const sharing = mode === "host";
+  const scroll = useRef(null);
   return (
     <SafeAreaView style={s.page}>
       <StatusBar barStyle="dark-content" />
@@ -217,6 +222,7 @@ function Home() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scroll}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={s.wrap}
@@ -272,15 +278,23 @@ function Home() {
                   onPress={() => setMode("client")}
                 />
               </View>
+              <Role
+                title="Voice gateway"
+                icon="headphones"
+                copy="Talk and listen on this phone through a Bluetooth SIM gateway or compatible SIP service."
+                onPress={() => setMode("voice")}
+              />
               <View style={s.card}>
                 <Text style={s.h}>Before you connect</Text>
                 <Copy>
-                  Keep LinkSim open on both phones. Call audio stays on the
-                  Android host or its headset. For internet access, use its
-                  hotspot.
+                  QR pairing shares SMS and controls the host dialer. For
+                  two-way audio here, set up a voice gateway. For internet, join
+                  the host hotspot.
                 </Copy>
               </View>
             </>
+          ) : mode === "voice" ? (
+            <VoicePanel scroll={scroll} />
           ) : (
             <>
               {(state.qr || state.code) && <Awake />}
@@ -448,16 +462,346 @@ function Home() {
                     <Button light label="Stop sharing" onPress={exit} />
                   </View>
                 ) : (
-                  <Controls
-                    state={state}
-                    act={(cmd) => session.current.act(cmd)}
-                  />
+                  <>
+                    <VoicePanel scroll={scroll} optional />
+                    <Controls
+                      state={state}
+                      act={(cmd) => session.current.act(cmd)}
+                    />
+                  </>
                 ))}
             </>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+const savedLine = "linksim.voice.v1";
+const blank = { url: "", domain: "", user: "", password: "" };
+
+function Duration({ start }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - start) / 1000));
+  return (
+    <Text style={[s.h, { color: mint }]}>
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </Text>
+  );
+}
+
+function VoicePanel({ scroll, optional }) {
+  const [expanded, expand] = useState(!optional);
+  const [config, configure] = useState(blank);
+  const [line, setLine] = useState({});
+  const [scanning, scan] = useState(false);
+  const [camera, ask] = useCameraPermissions();
+  const [number, enter] = useState("");
+  const [remember, save] = useState(false);
+  const ref = useRef(null),
+    version = useRef(0),
+    scanningRef = useRef(false);
+  const phone = number.replace(/[\s()-]/g, "");
+  useEffect(() => {
+    const current = version.current;
+    Store.getItemAsync(savedLine)
+      .then((raw) => {
+        if (raw && version.current === current) {
+          configure(profile(JSON.parse(raw)));
+          save(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      version.current++;
+      ref.current?.close();
+    };
+  }, []);
+  function close() {
+    version.current++;
+    ref.current?.close();
+    ref.current = null;
+    setLine({});
+  }
+  async function connect() {
+    const current = ++version.current;
+    let p;
+    try {
+      p = profile(config);
+    } catch (e) {
+      Alert.alert("Voice account", e.message);
+      return;
+    }
+    setLine({ note: "Requesting microphone…" });
+    try {
+      registerGlobals();
+      const granted = await permissions.request({ name: "microphone" });
+      if (current !== version.current) return;
+      if (!granted) {
+        setLine({});
+        Alert.alert(
+          "Microphone required",
+          "Allow microphone access to place or answer voice calls.",
+          [
+            { text: "Cancel" },
+            { text: "Settings", onPress: () => Linking.openSettings() },
+          ],
+        );
+        return;
+      }
+      ref.current = openLine(p, AudioRoute, (patch) => {
+        if (current !== version.current) return;
+        if (patch.phase === "Incoming call") scroll.current?.scrollTo({ y: 0 });
+        setLine((old) => ({ ...old, ...patch }));
+      });
+    } catch {
+      if (current === version.current) {
+        close();
+        Alert.alert(
+          "Could not start voice",
+          "Check the server address and microphone permissions.",
+        );
+      }
+      return;
+    }
+    try {
+      if (remember)
+        await Store.setItemAsync(savedLine, JSON.stringify(p), {
+          keychainAccessible: Store.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        });
+      else await Store.deleteItemAsync(savedLine);
+    } catch {
+      Alert.alert(
+        "Storage unavailable",
+        "Could not update the saved account on this phone.",
+      );
+    }
+  }
+  if (!expanded)
+    return (
+      <Button
+        label="Set up calls on this phone"
+        icon="headphones"
+        onPress={() => expand(true)}
+      />
+    );
+  if (scanning)
+    return (
+      <View style={s.card}>
+        <Text style={s.h}>Scan your gateway code</Text>
+        {camera?.granted ? (
+          <View
+            style={{ aspectRatio: 1, overflow: "hidden", borderRadius: 20 }}
+          >
+            <CameraView
+              style={{ flex: 1 }}
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={({ data }) => {
+                if (scanningRef.current) return;
+                scanningRef.current = true;
+                scan(false);
+                try {
+                  version.current++;
+                  const p = profile(JSON.parse(data));
+                  configure(p);
+                  save(false);
+                } catch {
+                  Alert.alert(
+                    "Invalid gateway code",
+                    "Use the private QR from your gateway setup, not the SIM pairing code.",
+                  );
+                }
+              }}
+            />
+          </View>
+        ) : (
+          <Button
+            label={
+              camera?.canAskAgain === false ? "Open settings" : "Allow camera"
+            }
+            onPress={() =>
+              camera?.canAskAgain === false ? Linking.openSettings() : ask()
+            }
+          />
+        )}
+        <Button label="Cancel" onPress={() => scan(false)} />
+      </View>
+    );
+  if (!line.note)
+    return (
+      <View style={s.card}>
+        <Text style={s.tag}>VOICE GATEWAY</Text>
+        <Text style={s.h}>Talk on this phone</Text>
+        <Copy>
+          Pair the SIM phone with a Bluetooth Asterisk gateway, or use a WebRTC
+          SIP account. The gateway handles your audio. Only connect to a service
+          you trust.
+        </Copy>
+        <Button
+          icon="book-open"
+          label="Gateway setup guide"
+          onPress={() =>
+            Linking.openURL(
+              "https://github.com/Shawaiz788/LinkSim/blob/main/gateway/README.md",
+            )
+          }
+        />
+        <Button
+          light
+          icon="camera"
+          label="Scan gateway QR"
+          onPress={() => {
+            scanningRef.current = false;
+            scan(true);
+          }}
+        />
+        {Object.entries({
+          url: "wss://voice.example.com:8089/ws",
+          domain: "SIP domain",
+          user: "Username",
+          password: "Password",
+        }).map(([key, label]) => (
+          <TextInput
+            key={key}
+            style={s.input}
+            accessibilityLabel={label}
+            placeholder={label}
+            placeholderTextColor={muted}
+            autoCorrect={false}
+            autoCapitalize="none"
+            secureTextEntry={key === "password"}
+            value={config[key]}
+            onChangeText={(v) => {
+              version.current++;
+              configure({ ...config, [key]: v });
+            }}
+          />
+        ))}
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: remember }}
+          style={[s.row, { paddingVertical: 12 }]}
+          onPress={() => save(!remember)}
+        >
+          <Feather
+            name={remember ? "check-square" : "square"}
+            size={22}
+            color={green}
+          />
+          <Text style={s.p}>Remember on this device</Text>
+        </Pressable>
+        <Button label="Connect voice" icon="phone" light onPress={connect} />
+        <Button
+          label="Forget account"
+          onPress={async () => {
+            version.current++;
+            try {
+              await Store.deleteItemAsync(savedLine);
+              configure(blank);
+              save(false);
+            } catch {
+              Alert.alert("Could not clear saved account");
+            }
+          }}
+        />
+        {optional && (
+          <Button label="Hide setup" onPress={() => expand(false)} />
+        )}
+      </View>
+    );
+  const incoming = line.phase === "Incoming call";
+  return (
+    <View style={[s.card, s.dark]}>
+      <Awake />
+      <Text style={[s.tag, { color: mint }]}>VOICE / {config.domain}</Text>
+      <Text accessibilityLiveRegion="polite" style={[s.h, { color: "white" }]}>
+        {line.phase || line.note}
+      </Text>
+      {line.phase ? (
+        <>
+          <Text selectable style={[s.title, { color: "white" }]}>
+            {line.number}
+          </Text>
+          {!!line.connectedAt && <Duration start={line.connectedAt} />}
+          {incoming ? (
+            <Button
+              label="Answer here"
+              light
+              icon="phone-incoming"
+              onPress={() => ref.current?.answer()}
+            />
+          ) : (
+            <>
+              {!!line.connectedAt && (
+                <Button
+                  label={line.muted ? "Unmute" : "Mute"}
+                  icon={line.muted ? "mic" : "mic-off"}
+                  light
+                  onPress={() => ref.current?.mute(!line.muted)}
+                />
+              )}
+              <Button
+                label={line.speaker ? "Use earpiece" : "Use speaker"}
+                icon="volume-2"
+                light
+                onPress={() => ref.current?.speaker(!line.speaker)}
+              />
+            </>
+          )}
+          <Button
+            danger
+            label={incoming ? "Decline" : "Hang up"}
+            icon="phone-off"
+            onPress={() => ref.current?.hangup()}
+          />
+        </>
+      ) : (
+        <>
+          <Text style={[s.p, { color: "white" }]}>
+            Keep this screen open for incoming calls. Use the system dialer for
+            emergencies.
+          </Text>
+          {line.ready && (
+            <>
+              <TextInput
+                style={s.input}
+                keyboardType="phone-pad"
+                accessibilityLabel="Voice number"
+                placeholder="Phone number"
+                placeholderTextColor={muted}
+                value={number}
+                onChangeText={enter}
+                maxLength={24}
+              />
+              <Button
+                light
+                label="Call from this phone"
+                icon="phone"
+                disabled={!/^(?:[+]?\d{7,15}|\*43)$/.test(phone)}
+                onPress={() =>
+                  Alert.alert(
+                    "Call " + phone + "?",
+                    "Routes through " +
+                      config.domain +
+                      ". Call charges may apply.",
+                    [
+                      { text: "Cancel" },
+                      { text: "Call", onPress: () => ref.current?.dial(phone) },
+                    ],
+                  )
+                }
+              />
+            </>
+          )}
+          <Button label="Disconnect voice" icon="power" onPress={close} />
+        </>
+      )}
+    </View>
   );
 }
 

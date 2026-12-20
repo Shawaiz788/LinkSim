@@ -8,3 +8,6 @@ dist/
 *.ipa
 *.jks
 .env*
+/gateway-private/
+/modules/bridge/android/build/
+/modules/bridge/android/.gradle/

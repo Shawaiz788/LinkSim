@@ -1,6 +1,6 @@
 # LinkSim
 
-A local React Native companion for an Android SIM phone. This is an experimental build for testing with your own devices. It does not copy a SIM, route carrier audio over Wi-Fi or provide a background phone service.
+A React Native companion for an Android SIM phone. Use local pairing for SMS and host dialer control. For two-way audio on Android or iPhone, open **Voice gateway** and follow the [gateway setup guide](gateway/README.md). The reference route uses a Bluetooth Linux gateway running Asterisk. This experimental build needs physical device testing.
 
 ## Pair two devices
 
@@ -16,7 +16,7 @@ If the connection stalls, check for VPNs, Wi-Fi client isolation or a firewall b
 
 - SMS uses Android's default SIM. New incoming messages and submitted outgoing texts appear during the session. Tap a message to populate its number. The session retains up to 30 messages in memory. No old inbox access, MMS, RCS or delivery receipts. Permissions may be restricted by the installer or device policy.
 - The client requests outbound dialing, reads idle/ringing/off-hook state, and requests answer or hang-up through Android Telecom. Answer and end use deprecated APIs and may fail. The system dialer can move LinkSim into the background and suspend updates. Return to LinkSim on the host to resume. Use the system dialer for emergency calls.
-- Voice remains on the host or its headset. [Android restricts cellular audio capture](https://developer.android.com/media/platform/sharing-audio-input). Data uses [system tethering](https://support.google.com/android/answer/9059108).
+- Local dialer controls leave audio on the host or its headset. [Android restricts cellular audio capture](https://developer.android.com/media/platform/sharing-audio-input). The separate voice panel uses native WebRTC and SIP over WSS. Data uses [system tethering](https://support.google.com/android/answer/9059108).
 - QR codes carry a session public key and address. The host binds one interface. The client and host encrypt request and response payloads using TweetNaCl box over local HTTP. Each session uses fresh keys and increasing request numbers. Network metadata remains visible. Never pair an untrusted client. It can read sensitive texts including login codes and incur carrier charges. No independent security audit. Use test numbers and a test SIM.
 
 ## Build
