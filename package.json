@@ -1,0 +1,28 @@
+{
+  "name": "linksim",
+  "version": "1.0.0",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "start": "expo start",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "expo": "~54.0.38",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-safe-area-context": "~5.6.0",
+    "expo-camera": "~17.0.10",
+    "expo-crypto": "~15.0.9",
+    "expo-secure-store": "~15.0.8",
+    "expo-keep-awake": "~15.0.8",
+    "react-native-svg": "15.12.1",
+    "react-native-qrcode-svg": "^6.3.15",
+    "tweetnacl": "1.0.3",
+    "tweetnacl-util": "0.15.1",
+    "@expo/vector-icons": "^15.0.3",
+    "expo-font": "~14.0.12"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "LinkSim",
+    "slug": "linksim",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "icon": "./icon.png",
+    "ios": {
+      "bundleIdentifier": "com.linksim.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect directly to your SIM phone over Wi-Fi.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": {
+      "package": "com.linksim.mobile",
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan your SIM phone’s pairing code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      "./manifest.js"
+    ]
+  }
+}

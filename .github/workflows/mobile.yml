@@ -1,0 +1,81 @@
+name: Mobile builds
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npm test
+      - run: npx expo prebuild --platform android --no-install
+      - run: cd android && chmod +x gradlew && ./gradlew assembleRelease --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkSim-test-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios --no-install
+      - run: cd ios && pod install
+      - name: Build for iPhone
+        run: |
+          xcodebuild -workspace ios/LinkSim.xcworkspace -scheme LinkSim -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/LinkSim.app Payload/
+      - name: Sign when an Ad Hoc profile is supplied
+        env:
+          CERT: ${{ secrets.IOS_CERT_BASE64 }}
+          PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          app=Payload/LinkSim.app
+          if [[ -z "$CERT$PROFILE" ]]; then
+            echo "VARIANT=unsigned" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/build.keychain-db"
+          pass=$(openssl rand -hex 24)
+          security create-keychain -p "$pass" "$kc"
+          security unlock-keychain -p "$pass" "$kc"
+          security list-keychains -d user -s "$kc"
+          echo "$CERT" | base64 -D > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc"
+          identity=$(security find-identity -v -p codesigning "$kc" | awk 'NR==1 {print $2}')
+          echo "$PROFILE" | base64 -D > "$app/embedded.mobileprovision"
+          security cms -D -i "$app/embedded.mobileprovision" > profile.plist
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' profile.plist > entitlements.plist
+          for lib in "$app"/Frameworks/*; do
+            if [[ -e "$lib" ]]; then codesign --force --sign "$identity" "$lib"; fi
+          done
+          codesign --force --sign "$identity" --entitlements entitlements.plist "$app"
+          codesign --verify --deep --strict "$app"
+          echo "VARIANT=adhoc" >> "$GITHUB_ENV"
+      - run: zip -qry "LinkSim-$VARIANT.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkSim-iphone
+          path: '*.ipa'
+          if-no-files-found: error

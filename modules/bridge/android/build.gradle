@@ -1,0 +1,8 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'com.linksim.bridge'
+version = '1.0.0'
+android { namespace "com.linksim.bridge" }
+dependencies { implementation 'org.nanohttpd:nanohttpd:2.3.1' }
