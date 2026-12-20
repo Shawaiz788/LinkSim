@@ -89,7 +89,8 @@ class BridgeModule : Module() {
       val tel = context.getSystemService(TelephonyManager::class.java)
       mapOf("carrier" to tel.networkOperatorName, "call" to try { tel.callState } catch (_: SecurityException) { -1 })
     }
-    Function("act") { action: String, number: String, body: String ->
+    Function("act") { action: String, number: String, body: String, requestId: String ->
+      check(pending.containsKey(requestId)) { "Request expired" }
       val telecom = context.getSystemService(TelecomManager::class.java)
       when (action) {
         "send", "dial" -> {
